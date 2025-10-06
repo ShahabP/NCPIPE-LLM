@@ -711,43 +711,76 @@ async def delete_file(request):
 # Static frontend serving (production build)
 FRONTEND_BUILD_DIR = os.getenv("FRONTEND_BUILD_DIR")
 if FRONTEND_BUILD_DIR and os.path.isdir(FRONTEND_BUILD_DIR):
+    def _safe_join(base, *paths):
+        candidate = os.path.abspath(os.path.join(base, *paths))
+        if os.path.commonpath([candidate, base]) != os.path.abspath(base):
+            return None
+        return candidate
+
     @app.route("/", methods=["GET"])
     async def index(request):
-        index_path = os.path.join(FRONTEND_BUILD_DIR, "index.html")
-        if os.path.isfile(index_path):
+        index_path = _safe_join(FRONTEND_BUILD_DIR, "index.html")
+        if index_path and os.path.isfile(index_path):
             return await sanic_file(index_path)
         return sanic_json({"status": "frontend build missing index.html"}, status=404)
 
     @app.route("/manifest.json", methods=["GET"])
     async def manifest(request):
-        mf = os.path.join(FRONTEND_BUILD_DIR, "manifest.json")
-        if os.path.isfile(mf):
-            return await sanic_file(mf)
+        # PWA manifest (may not exist)
+        for name in ("manifest.json", "manifest.webmanifest"):
+            mf = _safe_join(FRONTEND_BUILD_DIR, name)
+            if mf and os.path.isfile(mf):
+                return await sanic_file(mf)
         return sanic_json({"error": "manifest not found"}, status=404)
+
+    @app.route("/asset-manifest.json", methods=["GET"])
+    async def asset_manifest(request):
+        am = _safe_join(FRONTEND_BUILD_DIR, "asset-manifest.json")
+        if am and os.path.isfile(am):
+            return await sanic_file(am)
+        return sanic_json({"error": "asset manifest not found"}, status=404)
 
     @app.route("/favicon.ico", methods=["GET"])
     async def favicon(request):
-        fav = os.path.join(FRONTEND_BUILD_DIR, "favicon.ico")
-        if os.path.isfile(fav):
+        fav = _safe_join(FRONTEND_BUILD_DIR, "favicon.ico")
+        if fav and os.path.isfile(fav):
             return await sanic_file(fav)
+        # Some builds place icons in /static
+        alt = _safe_join(FRONTEND_BUILD_DIR, "static", "favicon.ico")
+        if alt and os.path.isfile(alt):
+            return await sanic_file(alt)
         return sanic_json({"error": "favicon not found"}, status=404)
 
     @app.route("/static/<path:path>")
     async def static_assets(request, path):
-        asset_path = os.path.join(FRONTEND_BUILD_DIR, path)
-        if os.path.isfile(asset_path):
+        asset_path = _safe_join(FRONTEND_BUILD_DIR, "static", path)
+        if asset_path and os.path.isfile(asset_path):
             return await sanic_file(asset_path)
         return sanic_json({"error": "asset not found"}, status=404)
 
-    # Common hashed asset patterns (main.*.js, *.css, etc.)
+    def _try_common_hashed(filename: str):
+        # Typical CRA hashed assets live under static/js or static/css
+        for sub in ("", "static", "static/js", "static/css", "static/media"):
+            candidate = _safe_join(FRONTEND_BUILD_DIR, sub, filename)
+            if candidate and os.path.isfile(candidate):
+                return candidate
+        return None
+
     @app.route("/<filename>")
     async def top_level_assets(request, filename):
-        # Serve top-level built assets (e.g. main.[hash].js, main.[hash].css)
-        candidate = os.path.join(FRONTEND_BUILD_DIR, filename)
-        if os.path.isfile(candidate):
+        # Direct top-level file (rare in CRA builds)
+        candidate = _safe_join(FRONTEND_BUILD_DIR, filename)
+        if candidate and os.path.isfile(candidate):
             return await sanic_file(candidate)
-        # SPA fallback
-        index_path = os.path.join(FRONTEND_BUILD_DIR, "index.html")
-        if os.path.isfile(index_path):
+        # Attempt hashed lookup in common subdirectories
+        hashed = _try_common_hashed(filename)
+        if hashed:
+            return await sanic_file(hashed)
+        # If requesting a JS or CSS file we can't find, do not serve index (helps surface real build issues)
+        if filename.endswith((".js", ".css")):
+            return sanic_json({"error": f"asset {filename} not found"}, status=404)
+        # SPA fallback for non-asset routes
+        index_path = _safe_join(FRONTEND_BUILD_DIR, "index.html")
+        if index_path and os.path.isfile(index_path):
             return await sanic_file(index_path)
         return sanic_json({"error": "resource not found"}, status=404)
