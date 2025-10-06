@@ -718,6 +718,20 @@ if FRONTEND_BUILD_DIR and os.path.isdir(FRONTEND_BUILD_DIR):
             return await sanic_file(index_path)
         return sanic_json({"status": "frontend build missing index.html"}, status=404)
 
+    @app.route("/manifest.json", methods=["GET"])
+    async def manifest(request):
+        mf = os.path.join(FRONTEND_BUILD_DIR, "manifest.json")
+        if os.path.isfile(mf):
+            return await sanic_file(mf)
+        return sanic_json({"error": "manifest not found"}, status=404)
+
+    @app.route("/favicon.ico", methods=["GET"])
+    async def favicon(request):
+        fav = os.path.join(FRONTEND_BUILD_DIR, "favicon.ico")
+        if os.path.isfile(fav):
+            return await sanic_file(fav)
+        return sanic_json({"error": "favicon not found"}, status=404)
+
     @app.route("/static/<path:path>")
     async def static_assets(request, path):
         asset_path = os.path.join(FRONTEND_BUILD_DIR, path)
@@ -725,5 +739,15 @@ if FRONTEND_BUILD_DIR and os.path.isdir(FRONTEND_BUILD_DIR):
             return await sanic_file(asset_path)
         return sanic_json({"error": "asset not found"}, status=404)
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8000)
+    # Common hashed asset patterns (main.*.js, *.css, etc.)
+    @app.route("/<filename>")
+    async def top_level_assets(request, filename):
+        # Serve top-level built assets (e.g. main.[hash].js, main.[hash].css)
+        candidate = os.path.join(FRONTEND_BUILD_DIR, filename)
+        if os.path.isfile(candidate):
+            return await sanic_file(candidate)
+        # SPA fallback
+        index_path = os.path.join(FRONTEND_BUILD_DIR, "index.html")
+        if os.path.isfile(index_path):
+            return await sanic_file(index_path)
+        return sanic_json({"error": "resource not found"}, status=404)
