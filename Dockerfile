@@ -46,4 +46,8 @@ ENV OPENAI_MODEL=gpt-4o-mini
 # Entrypoint runs backend; optionally disable Tk usage via ENV (no GUI in container)
 ENV DISABLE_TK=1
 
-CMD ["python", "server/server.py"]
+# Copy entrypoint script
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]
