@@ -6,6 +6,7 @@ import { FaFolder, FaSave } from 'react-icons/fa';
 import { saveAs } from 'file-saver';
 import CustomNode from './CustomNode';
 import StyledEdge from './StyledEdge';
+import AssistantPanel from './AssistantPanel';
 import useGraphStore from './store';
 
 // Banner guard to avoid duplicate console logs in development HMR / StrictMode double mounts
@@ -684,6 +685,7 @@ const App = () => {
               <pre>{JSON.stringify(results, null, 2)}</pre>
             </div>
           )}
+          <AssistantPanel nodes={safeNodes} edges={safeEdges} folderPath={folderPath} />
         </div>
       </div>
     </div>

@@ -1,163 +1,224 @@
-# ncpipe: A Visual Pipeline for Python Functions
+<a id="top"></a>
 
-**Caution: This is a development repository and is not intended for full production use yet. Use at your own risk.**
+# ncpipe 🧪 Visual Python Function Pipeline + AI Assistant
 
-`ncpipe` is a general-purpose tool that allows you to visually create and execute pipelines of Python functions. While it can be used with any set of Python scripts, it is useful for orchestrating multi-step workflows, like the one provided by the [ImAge_workflow](https://github.com/terskikh-lab/ImAge_workflow) repository.
+ncpipe lets you visually compose, execute, and iterate on pipelines made of plain Python functions—then exports a runnable script and (optionally) assists you with an integrated LLM.
 
-## NCPIPE Monorepo Structure
+> Status: Active development (alpha). Expect breaking changes. Contributions & feedback welcome.
 
-This project is now organized as a monorepo with separate folders for the frontend and backend:
+---
+## ✨ Core Features
+* Drag‑and‑drop function graph (React Flow)
+* Click‑to‑connect custom styled edges
+* Live parameter editing per node
+* Deterministic topological execution ordering
+* Auto‑generated Python script with embedded graph metadata
+* Execution + system resource monitoring (CPU / RAM via backend)
+* AI Assistant panel (context‑aware suggestions, ordering help, docstring drafting)
+* Folder‑scoped static function analysis (AST; zero execution)
 
-## Structure
+---
+## 📦 Repository Layout
 
-- `client/` — React frontend (pipeline editor UI)
-    - Contains all React code, assets, and configuration files
-    - To start: `cd client && npm install && npm start`
-
-- `server/` — Python backend (API server)
-    - Contains all Python backend code and requirements
-    - To start: `cd server && pip install -r requirements.txt && python server.py`
-
-## Development Workflow
-
-- Run both servers separately during development for hot-reloading and easier debugging.
-- For production, you can build the React app (`npm run build`) and serve the static files from the backend if desired.
-
-## Moving Files
-
-All files have been moved to their respective folders. Please update any import paths or configuration references as needed.
-
-## Next Steps
-
-- Update any hardcoded paths in your code to reflect the new structure.
-- Test both servers to ensure everything works as expected.
-- See `client/README.md` and `server/README.md` for more details.
-
-## Installation
-
-### Prerequisites
-
-- Python 3.9+ (Sanic 25.x requires Python ≥ 3.8; this repo is tested with Python 3.9)
-- Node.js v14+ and npm
-
-### Backend Setup
-
-1.  **Clone the repository:**
-    ```bash
-    git clone <repository-url>
-    cd ncpipe
-    ```
-
-2.  **Create and activate a Python virtual environment:**
-    ```bash
-    python -m venv venv
-    source venv/bin/activate  # On Windows, use `venv\Scripts\activate`
-    ```
-
-3.  **Install the required Python packages:**
-    ```bash
-    pip install -r orgImpulse/requirements.txt
-    ```
-
-4.  **Run the backend server:**
-    ```bash
-    python orgImpulse/server.py
-    ```
-    The server will start on `http://localhost:8000`.
-
-### Frontend Setup
-
-1.  **Navigate to the frontend directory:**
-    ```bash
-    cd orgImpulse/reactflow-frontend
-    ```
-
-2.  **Install npm dependencies:**
-    ```bash
-    npm install
-    ```
-
-3.  **Start the React development server:**
-    ```bash
-    npm start
-    ```
-    The application will open in your browser at `http://localhost:3000`.
-
-## How to Use
-
-## Demonstration Video
-
-[![ncpipe demonstration video](https://img.youtube.com/vi/TYBR05Y0P8o/0.jpg)](https://www.youtube.com/watch?v=TYBR05Y0P8o)
-
-1.  **Select a Folder:** Click the "Select Folder" button in the sidebar to choose a directory containing your Python scripts. The application will parse the files and list the available functions.
-
-2.  **Build Your Pipeline:**
-    - Drag functions from the sidebar and drop them onto the canvas to create nodes.
-    - Click and drag from the handle on the right side of a node to the handle on the left side of another node to connect them and define the execution flow.
-
-3.  **Configure Functions:**
-    - For each node on the canvas, you will see a table of its parameters.
-    - Fill in the required values for each parameter in the input fields.
-
-4.  **Create a Pipeline Script:**
-    - After selecting a folder, you can specify a name for your pipeline script (e.g., `my_pipeline.py`).
-    - Click "Create Script". This will create a new Python file in the selected folder that represents your visual pipeline. As you build your pipeline in the UI, this script will be updated in real-time.
-
-5.  **Execute the Pipeline:**
-    - The execution is currently handled by the backend when changes are made. To trigger an execution of the full graph, you can use the "Execute Graph" button (if available) or see the results update as you build the graph. The results will be displayed in a panel at the bottom of the page.
-
-### Build a pipeline visually
-
-- Click "Select Folder" and choose a folder that contains your .py files.
-- Tip: Use a folder with top-level .py files (the UI focuses on files in the selected directory; nested modules may be skipped).
-- From the sidebar, drag a function into the canvas to create a node.
-- Connect nodes by dragging from a node’s right handle to another node’s left handle.
-- Click into a node and fill in parameter values in the table.
-
-### Generate a runnable script (optional but recommended)
-
-- Enter a script name (e.g., `my_pipeline.py`) and click "Create Script."
-- As you add/connect nodes and set parameters, ncpipe writes a Python script to the chosen folder in real time.
-- You can run that script directly in your environment:
-
-```bash
-python /path/to/your/folder/my_pipeline.py
+```
+orgImpulse/
+  server.py              # Sanic backend (API + LLM + execution)
+  function_analyzer.py   # AST inspection & metadata extraction
+  requirements.txt       # Python dependencies (incl. openai)
+  reactflow-frontend/    # React UI (graph editor + assistant panel)
+NCPIPE_demo.mp4          # Demo asset
+README.md                # (You are here)
 ```
 
-## How It Works
+> Note: Historical naming retained (`orgImpulse/`)—planned future rename to `server/` and `client/` layout.
 
-`ncpipe` is built with a Python backend powered by Sanic and a React frontend. Here’s a brief overview of how it operates:
+---
+## 🚀 Quick Start (Minimal Path)
 
-1.  **Code Analysis:** When you select a folder, the Python backend analyzes the `.py` files within it. It uses Python's Abstract Syntax Tree (`ast`) module to parse the code and identify function definitions, their parameters, and their relationships without actually executing the code.
+Terminal 1 – Backend:
+```bash
+python -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
+pip install -r orgImpulse/requirements.txt
+export OPENAI_API_KEY=sk-xxxxx    # (optional) enables assistant
+python orgImpulse/server.py       # Starts on http://localhost:8000
+```
 
-2.  **Visual Pipeline Construction:** The frontend, built with React and React Flow, takes the information from the backend and displays the functions as nodes that you can drag and drop onto a canvas. You can connect these nodes to define the execution flow of your pipeline.
+Terminal 2 – Frontend:
+```bash
+cd orgImpulse/reactflow-frontend
+npm install
+npm start                         # Opens http://localhost:3000
+```
 
-3.  **Real-time Script Generation:** As you build your visual pipeline, `ncpipe` can generate a Python script in real-time that represents the workflow you've created. This script can be saved and run independently.
+Open browser: http://localhost:3000
 
-4.  **Execution and Monitoring:** When you execute a pipeline, the backend runs the functions in the order you've specified. The application also includes a system resource monitor that provides real-time feedback on CPU, RAM, and GPU usage, helping you understand the performance of your pipeline.
+---
+## 🧭 Workflow Overview
+1. Select Folder → choose a directory containing top‑level `.py` files.
+2. Drag functions from sidebar → onto canvas.
+3. Connect nodes → define data / execution flow.
+4. Edit parameters inline → per node table.
+5. (Optional) Enter script name + Create Script → live Python file generated in selected folder.
+6. Execute / iterate → monitor results + resource metrics.
+7. Ask assistant → refine ordering, detect gaps, draft docs.
 
-## Example with `ImAge_workflow`
+---
+## 🛠 Function & Graph Internals
+Backend parses functions with Python `ast` (no import execution). For each function it collects:
+* Name & source file
+* Parameter names & defaults
+* Simple classification hints (e.g. input/output path patterns)
 
-While `ncpipe` is a general-purpose tool, it can be effectively used to run the `ImAge_workflow`. Here’s how:
+The generated script includes arrays like:
+```python
+GRAPH_NODES = [ {"id": "node_1", "function": "load_data", ...}, ... ]
+GRAPH_EDGES = [ {"source": "node_1", "target": "node_2"}, ... ]
+```
+And emits an ordered call block after computing a topological ordering (error if cycles detected).
 
-1.  **Set up the `ImAge_workflow` repository:**
-    - Clone the [ImAge_workflow repository](https://github.com/terskikh-lab/ImAge_workflow).
-    - Follow its installation instructions to set up the environment, including downloading the sample data.
+---
+## 🧪 Script Generation & Execution
+When you click Create Script:
+* A file `<name>.py` is written in the selected folder
+* Existing content is replaced each update (idempotent regeneration)
+* Sections: imports, node metadata, edge metadata, execution plan comments, ordered calls
 
-2.  **Select the `workflows` Folder:**
-    - In the `ncpipe` application, click the "Select Folder" button.
-    - Navigate to and select the `workflows` directory inside your local `ImAge_workflow` repository.
-    - The application will parse the Python scripts in this folder and display the available functions in the sidebar.
+Run it manually later:
+```bash
+python /abs/path/to/your/folder/<name>.py
+```
 
-3.  **Build Your Pipeline:**
-    - The functions from the `ImAge_workflow` scripts (e.g., `o1_illumination_correction.py`, `o2_segmentation.py`) will be available to use as nodes.
-    - Drag the functions you need onto the canvas. A typical workflow would follow the numerical order of the scripts:
-        1.  A function from `o1_illumination_correction.py`
-        2.  A function from `o2_segmentation.py`
-        3.  A function from `o3_extract_features.py`
-        4.  A function from `o4_image_axis.py`
-    - Connect the nodes to define the data flow.
+Edge cases handled:
+* Missing dependencies → normal Python stack trace
+* Cycles → script embeds a comment + backend warning
+* Parameter left blank → passes placeholder (you may need to edit script)
 
-4.  **Configure and Execute:**
-    - Fill in the parameters for each node. This will likely involve specifying paths to your data and configuration files.
-    - Once the pipeline is configured, you can create a pipeline script and execute it.
+---
+## 🤖 Assistant (LLM Panel)
+Located on the right side. Provides:
+* Ordering suggestions
+* Gap analysis (“what’s missing between preprocess and model?”)
+* Docstring / summary drafting
+* Refactoring hints for long linear chains
+
+### Data sent to model
+* Node list (IDs, function names, parameter keys/values)
+* Edge list (source→target)
+* Optional function inventory summary (from selected folder)
+* Your prompt
+
+No full raw source is sent unless you extend the context builder.
+
+### Enabling
+```bash
+export OPENAI_API_KEY=sk-xxxxx
+export OPENAI_MODEL=gpt-4o-mini   # optional override
+python orgImpulse/server.py
+```
+If unset: assistant responds in fallback mode (informative placeholder).
+
+### Endpoint Contract
+POST /chat
+```json
+{
+  "message": "Suggest ordering",
+  "nodes": [ { "id": "n1", "data": {"function": "load_data"} } ],
+  "edges": [ { "source": "n1", "target": "n2" } ],
+  "folder_path": "/abs/path"  
+}
+```
+Response fields: `answer`, `model`, `provider`, `fallback`, `context_tokens_estimate`.
+
+---
+## ⚙️ Environment Variables
+| Name | Purpose | Default |
+|------|---------|---------|
+| OPENAI_API_KEY | Enable LLM calls | (unset) |
+| OPENAI_MODEL | Model selection | gpt-4o-mini |
+| LLM_PROVIDER | Provider tag (future multi-provider) | openai |
+
+Optional shell helper (macOS/Linux):
+```bash
+cat <<'EOF' > .env.local
+OPENAI_API_KEY=sk-xxxxx
+OPENAI_MODEL=gpt-4o-mini
+EOF
+```
+(Then `source .env.local` before running backend.)
+
+---
+## 🔍 Troubleshooting
+| Symptom | Likely Cause | Fix |
+|---------|--------------|-----|
+| Connection refused from frontend | Backend not running / wrong port | Start backend: `python orgImpulse/server.py` (default :8000) |
+| Assistant fallback message | Missing or invalid API key | Export OPENAI_API_KEY and restart backend |
+| High latency answers | Large model / network lag | Use lighter model or reduce graph size |
+| Empty function list | Folder has nested modules only | Choose folder with top-level .py files |
+| CSS panel broken | Corrupt cached build | Stop dev server, delete `node_modules`, reinstall |
+| Sanic startup crash (state mismatch) | Multiprocess or prior crash | Ensure single instance; kill stray processes (lsof -i:8000) |
+| Script missing node | Node not yet committed in UI | Ensure node added & parameters set; recreate script |
+
+Log insight: backend prints LLM request summaries (model + token estimate) in debug mode.
+
+---
+## 🧹 Repo Hygiene (Planned)
+Tasks under consideration:
+* Prune historical large artifacts (accidentally committed caches)
+* Rename `orgImpulse/` → `server/` and `reactflow-frontend/` → `client/`
+* Add pre-commit config (black/ruff/eslint)
+* Add unit tests for analyzer + topological sort
+
+---
+## 🗺 Roadmap (Indicative)
+Near term:
+* Streaming assistant responses (SSE or WebSocket)
+* Parameter inference suggestions from code defaults
+* Edge conditional execution (branching)
+* Persist graphs (reload after refresh)
+
+Mid term:
+* Multiple model providers (Anthropic, local, etc.)
+* Type-aware parameter validation
+* Script diff view before overwrite
+
+Stretch:
+* Dataset lineage graph export (JSON-LD)
+* Run history + artifact tracking
+* Fine-tuned small local model for structural suggestions
+
+---
+## 🧪 Contributing
+1. Fork & branch (`feat/<short-name>`)
+2. Keep patches minimal & focused
+3. Include before/after behavior notes
+4. Run lint/build locally
+5. Open PR with clear screenshots (UI) or sample output (backend)
+
+---
+## 📜 License
+Currently unlicensed (all rights reserved by repository owner) unless a LICENSE file is later added.
+
+---
+## 🙋 FAQ
+**Does it execute my functions during analysis?** No—pure AST parsing.
+
+**Why are some functions missing?** Likely nested inside classes or dynamic constructs; only top-level defs are parsed.
+
+**Can I run the generated script elsewhere?** Yes; it is standalone if imports resolve in that environment.
+
+**Will assistant leak my code?** Only summarized metadata is sent; extend cautiously if you add raw source.
+
+**How do I reset the graph?** Refresh browser (current state not persisted yet).
+
+---
+## 🎬 Demo
+If `NCPIPE_demo.mp4` is present, open it locally or convert for sharing:
+```bash
+open NCPIPE_demo.mp4   # macOS quick view
+```
+
+---
+Return to top ↑ ([back to top](#top))
+
+

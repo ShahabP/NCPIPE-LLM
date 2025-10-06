@@ -12,11 +12,151 @@ import psutil  # For CPU and RAM monitoring
 import platform  # For system detection
 import subprocess  # For GPU monitoring commands
 from function_analyzer import FunctionAnalyzer, analyze_folder
+import time
+
+# Optional OpenAI / LiteLLM style import (lazy in code to keep optional dependency)
+
 
 app = Sanic("NodePythonExecutor")
 CORS(app)
 
 clients = []
+
+# --------------- LLM INTEGRATION UTILITIES --------------- #
+
+class LLMService:
+    """Lightweight wrapper around an LLM provider (OpenAI style) with graceful fallback.
+
+    Usage:
+        llm = LLMService()
+        answer = await llm.complete(system_prompt, user_prompt)
+    """
+    def __init__(self):
+        self.api_key = os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY")
+        self.model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        self.provider = os.getenv("LLM_PROVIDER", "openai")
+
+    async def complete(self, system_prompt: str, user_prompt: str):
+        """Return a chat completion using the OpenAI >=1.x API; no legacy fallback.
+
+        We intentionally avoid referencing the removed openai.ChatCompletion interface.
+        If anything fails, we return a graceful fallback object instead of raising.
+        """
+        if not self.api_key:
+            return {
+                "content": "LLM key not configured. Set OPENAI_API_KEY to enable intelligent answers.",
+                "provider": self.provider,
+                "model": self.model,
+                "fallback": True
+            }
+        try:
+            start = time.time()
+            # New 1.x style client
+            from openai import OpenAI  # type: ignore
+            client = OpenAI(api_key=self.api_key)
+            print(f"[LLMService] invoking OpenAI chat.completions.create model={self.model}", flush=True)
+            response = client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.2,
+                max_tokens=800,
+            )
+            content = response.choices[0].message.content
+            print(f"[LLMService] success latency={round(time.time()-start,2)}s", flush=True)
+            return {
+                "content": content,
+                "latency_s": round(time.time() - start, 2),
+                "provider": self.provider,
+                "model": self.model,
+                "fallback": False
+            }
+        except Exception as e:
+            print(f"[LLMService] error: {e}", flush=True)
+            # Provide concise error to frontend (log full detail server-side if needed)
+            return {
+                "content": f"LLM error (new API): {e}",
+                "provider": self.provider,
+                "model": self.model,
+                "fallback": True
+            }
+
+llm_service = LLMService()
+
+def build_graph_context(nodes, edges) -> str:
+    """Serialize current graph (nodes + edges) into a compact, prompt-friendly summary."""
+    try:
+        node_lines = []
+        for n in nodes:
+            label = n.get("data", {}).get("label") or n.get("id")
+            params = n.get("data", {}).get("inputs", {})
+            if isinstance(params, dict):
+                param_repr = ", ".join(f"{k}={v}" for k, v in params.items())
+            else:
+                param_repr = str(params)
+            node_lines.append(f"- Node {n.get('id')}: {label}({param_repr})")
+        edge_lines = [f"{e.get('source')} -> {e.get('target')}" for e in edges]
+        return (
+            "GRAPH SUMMARY\n" +
+            "Functions:\n" + "\n".join(node_lines) + "\nEdges:\n" + "\n".join(edge_lines)
+        )
+    except Exception as e:
+        return f"Graph context build error: {e}"
+
+def build_function_inventory(folder_path: str) -> str:
+    """Use existing analyzer to produce an inventory of pipeline-relevant functions."""
+    if not folder_path or not os.path.isdir(folder_path):
+        return "No valid folder path provided for function inventory."
+    try:
+        analyzer = analyze_folder(folder_path)
+        lines = ["PIPELINE FUNCTIONS (summarized)"]
+        for fname in analyzer.get_pipeline_order():
+            meta = analyzer.functions[fname]
+            lines.append(
+                f"{fname}  | file={meta.filename}  | type={meta.block_type}  | in={meta.input_count} out={meta.output_count}  | pos={meta.get_pipeline_position()}"
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Analyzer error: {e}"
+
+def compose_system_prompt():
+    return (
+        "You are an assistant helping design and refine a Python data pipeline. "
+        "Provide concise, actionable suggestions. If code is requested, return minimal, runnable snippets. "
+        "When asked about connections, infer ordering from pipeline positions and matching outputs to inputs." )
+
+@app.post("/chat")
+async def chat(request):
+    payload = request.json or {}
+    user_message = payload.get("message", "")
+    nodes = payload.get("nodes", [])
+    edges = payload.get("edges", [])
+    folder_path = payload.get("folder_path")
+
+    if not user_message.strip():
+        return sanic_json({"error": "Empty message"}, status=400)
+
+    graph_ctx = build_graph_context(nodes, edges)
+    inventory = build_function_inventory(folder_path)
+
+    system_prompt = compose_system_prompt()
+    user_prompt = (
+        f"User Query:\n{user_message}\n\n" \
+        f"{graph_ctx}\n\n" \
+        f"{inventory}\n\n" \
+        "Respond with: guidance, inferred ordering (if relevant), and next-step recommendations." )
+
+    llm_response = await llm_service.complete(system_prompt, user_prompt)
+
+    return sanic_json({
+        "answer": llm_response.get("content"),
+        "model": llm_response.get("model"),
+        "provider": llm_response.get("provider"),
+        "fallback": llm_response.get("fallback", False),
+        "context_tokens_estimate": len(user_prompt.split())
+    })
 
 def get_functions_and_variables(file_path):
     with open(file_path, "r") as file:
