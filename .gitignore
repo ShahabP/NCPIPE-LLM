@@ -3,3 +3,52 @@ orgImpulse/reactflow-frontend/node_modules/.cache/*
 /sample function
 *.mp4
 NCPIPE_demo.mp4
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+.Python
+build/
+dist/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+
+# Node
+node_modules/
+orgImpulse/reactflow-frontend/node_modules/
+client/node_modules/
+
+# Logs & misc
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# IDE/editor
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# Mac
+.DS_Store
+
+# Coverage
+coverage/
+.coverage*
+*.lcov
+

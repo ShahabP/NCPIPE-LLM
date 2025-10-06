@@ -1,0 +1,117 @@
+/* Basic styles for the custom node component */
+.custom-node {
+  background: #fff;
+  border: 2px solid #6366f1;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.08);
+  padding: 0;
+  transition: box-shadow 0.2s;
+  font-family: inherit;
+}
+.custom-node.selected {
+  border-color: #a78bfa;
+  box-shadow: 0 4px 16px rgba(139, 92, 246, 0.15);
+}
+.node-function-header {
+  background: linear-gradient(90deg, #6366f1 60%, #a78bfa 100%);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 12px 12px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 15px;
+}
+.function-name {
+  flex: 1;
+  min-width: 0;
+  margin-right: 8px;
+}
+.block-type, .pipeline-position {
+  font-size: 12px;
+  background: rgba(255,255,255,0.15);
+  border-radius: 6px;
+  padding: 2px 8px;
+  margin-left: 6px;
+}
+.node-body {
+  position: relative;
+  height: 100%;
+  padding: 0;
+}
+.input-handle, .output-handle {
+  width: 16px !important;
+  height: 16px !important;
+  border-radius: 50% !important;
+  border: 2px solid #6366f1 !important;
+  background: linear-gradient(135deg, #6366f1 90%, #a78bfa 100%) !important;
+  position: absolute !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  cursor: pointer !important;
+  z-index: 1000 !important;
+}
+.input-handle {
+  left: -8px !important;
+}
+.output-handle {
+  right: -8px !important;
+}
+.clickable-handle.active {
+  background: linear-gradient(135deg, #ffc107 90%, #ff9800 100%) !important;
+  border-color: #ffc107 !important;
+  box-shadow: 0 0 8px 2px #ffc10755 !important;
+  transform: translateY(-50%) scale(1.2) !important;
+}
+.variables-section {
+  margin-top: 10px;
+}
+.variables-toggle {
+  cursor: pointer;
+  font-size: 13px;
+  color: #6366f1;
+  display: flex;
+  align-items: center;
+}
+.triangle {
+  display: inline-block;
+  margin-right: 4px;
+  transition: transform 0.2s;
+}
+.triangle.expanded {
+  transform: rotate(90deg);
+}
+.variables-content {
+  margin-top: 6px;
+}
+.variable-table {
+  width: 100%;
+  font-size: 13px;
+}
+.variable-name {
+  color: #6366f1;
+  font-weight: 500;
+  padding-right: 8px;
+}
+.variable-input input {
+  width: 100%;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 13px;
+}
+.node-resize-handle {
+  background: #a78bfa;
+  border-radius: 0 0 12px 0;
+  width: 20px;
+  height: 20px;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  cursor: se-resize;
+  z-index: 1001;
+  user-select: none;
+  pointer-events: all;
+}

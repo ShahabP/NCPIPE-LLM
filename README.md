@@ -4,7 +4,34 @@
 
 `ncpipe` is a general-purpose tool that allows you to visually create and execute pipelines of Python functions. While it can be used with any set of Python scripts, it is useful for orchestrating multi-step workflows, like the one provided by the [ImAge_workflow](https://github.com/terskikh-lab/ImAge_workflow) repository.
 
-The application consists of a Python backend powered by Sanic and a React-based frontend using React Flow.
+## NCPIPE Monorepo Structure
+
+This project is now organized as a monorepo with separate folders for the frontend and backend:
+
+## Structure
+
+- `client/` — React frontend (pipeline editor UI)
+    - Contains all React code, assets, and configuration files
+    - To start: `cd client && npm install && npm start`
+
+- `server/` — Python backend (API server)
+    - Contains all Python backend code and requirements
+    - To start: `cd server && pip install -r requirements.txt && python server.py`
+
+## Development Workflow
+
+- Run both servers separately during development for hot-reloading and easier debugging.
+- For production, you can build the React app (`npm run build`) and serve the static files from the backend if desired.
+
+## Moving Files
+
+All files have been moved to their respective folders. Please update any import paths or configuration references as needed.
+
+## Next Steps
+
+- Update any hardcoded paths in your code to reflect the new structure.
+- Test both servers to ensure everything works as expected.
+- See `client/README.md` and `server/README.md` for more details.
 
 ## Installation
 
