@@ -1,0 +1,17 @@
+version: '3.9'
+services:
+  ncpipe:
+    build: .
+    container_name: ncpipe
+    ports:
+      - "8000:8000"
+    environment:
+      # Provide your key at runtime (or via docker compose override / env file)
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - LLM_PROVIDER=${LLM_PROVIDER:-openai}
+      - DISABLE_TK=1
+    volumes:
+      - ./test_functions:/workspace/functions:ro
+      - ./data:/workspace/data
+    restart: unless-stopped

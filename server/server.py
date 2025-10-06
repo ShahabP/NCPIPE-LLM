@@ -1,8 +1,15 @@
 # server.py
-import tkinter as tk
-from tkinter import filedialog
+try:
+    if os.getenv("DISABLE_TK"):
+        raise ImportError("Tk disabled via DISABLE_TK env")
+    import tkinter as tk  # type: ignore
+    from tkinter import filedialog  # type: ignore
+    TK_AVAILABLE = True
+except Exception:
+    TK_AVAILABLE = False
+
 from sanic import Sanic
-from sanic.response import json as sanic_json  # Rename to avoid conflict
+from sanic.response import json as sanic_json, HTTPResponse, file as sanic_file  # Added file response
 from sanic_cors import CORS
 import json as json_module  # Rename json module import
 import os
@@ -657,6 +664,8 @@ async def list_function_variables(request):
 
 @app.route("/select-project-location", methods=["GET"])
 async def select_project_location(request):
+    if not TK_AVAILABLE:
+        return sanic_json({"error": "Folder selection GUI disabled in container. Provide path manually."}, status=400)
     root = tk.Tk()
     root.withdraw()
     folder_path = filedialog.askdirectory()
@@ -698,6 +707,23 @@ async def delete_file(request):
             return sanic_json({"status": "success", "message": f"File {file_path} not found, nothing to delete"})
     except Exception as e:
         return sanic_json({"status": "error", "message": str(e)}, status=500)
+
+# Static frontend serving (production build)
+FRONTEND_BUILD_DIR = os.getenv("FRONTEND_BUILD_DIR")
+if FRONTEND_BUILD_DIR and os.path.isdir(FRONTEND_BUILD_DIR):
+    @app.route("/", methods=["GET"])
+    async def index(request):
+        index_path = os.path.join(FRONTEND_BUILD_DIR, "index.html")
+        if os.path.isfile(index_path):
+            return await sanic_file(index_path)
+        return sanic_json({"status": "frontend build missing index.html"}, status=404)
+
+    @app.route("/static/<path:path>")
+    async def static_assets(request, path):
+        asset_path = os.path.join(FRONTEND_BUILD_DIR, path)
+        if os.path.isfile(asset_path):
+            return await sanic_file(asset_path)
+        return sanic_json({"error": "asset not found"}, status=404)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000)
