@@ -19,6 +19,7 @@ dist/
 venv/
 .venv/
 env/
+# Generic env file (secrets) – ensure not committed
 .env
 
 # Node

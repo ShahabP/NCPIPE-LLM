@@ -39,7 +39,12 @@ class LLMService:
         answer = await llm.complete(system_prompt, user_prompt)
     """
     def __init__(self):
-        self.api_key = os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY")
+        raw_key = os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY")
+        # Treat obvious placeholder/example keys as absent so we return a clean fallback
+        if raw_key and any(p in raw_key for p in ["your-key-here", "YOUR_KEY", "REPLACE", "sk-your-"]):
+            print("[LLMService] Placeholder API key detected; treating as unset.", flush=True)
+            raw_key = None
+        self.api_key = raw_key
         self.model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         self.provider = os.getenv("LLM_PROVIDER", "openai")
 
@@ -81,10 +86,16 @@ class LLMService:
                 "fallback": False
             }
         except Exception as e:
-            print(f"[LLMService] error: {e}", flush=True)
+            # Sanitize key fragments if any leaked inside string repr
+            err_txt = str(e)
+            if self.api_key and self.api_key in err_txt:
+                err_txt = err_txt.replace(self.api_key, "***REDACTED_KEY***")
+            # Also strip common partial patterns to avoid leaking portion of key
+            err_txt = err_txt.replace("sk-your-", "sk-xxxx-")
+            print(f"[LLMService] error: {err_txt}", flush=True)
             # Provide concise error to frontend (log full detail server-side if needed)
             return {
-                "content": f"LLM error (new API): {e}",
+                "content": f"LLM error (new API): {err_txt}",
                 "provider": self.provider,
                 "model": self.model,
                 "fallback": True
@@ -480,6 +491,11 @@ async def system_resources(request):
     resources = get_system_resources()
     return sanic_json(resources)
 
+@app.route("/health", methods=["GET"])
+async def health(request):
+    """Lightweight health check for container orchestration (returns 200 JSON)."""
+    return sanic_json({"status": "ok", "app": app.name})
+
 @app.post("/execute-graph")
 async def execute_graph(request):
     nodes = request.json.get("nodes", [])
@@ -784,3 +800,25 @@ if FRONTEND_BUILD_DIR and os.path.isdir(FRONTEND_BUILD_DIR):
         if index_path and os.path.isfile(index_path):
             return await sanic_file(index_path)
         return sanic_json({"error": "resource not found"}, status=404)
+
+# --------------- SERVER STARTUP --------------- #
+
+if __name__ == "__main__":
+    # Allow host/port overrides via environment for flexibility
+    host = os.getenv("HOST", "0.0.0.0")
+    try:
+        port = int(os.getenv("PORT", "8000"))
+    except ValueError:
+        port = 8000
+    workers_env = os.getenv("WORKERS") or os.getenv("SANIC_WORKERS")
+    try:
+        workers = int(workers_env) if workers_env else 1
+    except ValueError:
+        workers = 1
+
+    debug_flag = os.getenv("DEBUG", "0").lower() in ("1", "true", "yes")
+    access_log_flag = os.getenv("ACCESS_LOG", "1").lower() in ("1", "true", "yes")
+
+    print(f"[startup] Launching Sanic app on {host}:{port} workers={workers} debug={debug_flag}", flush=True)
+    print(f"[startup] FRONTEND_BUILD_DIR={FRONTEND_BUILD_DIR}", flush=True)
+    app.run(host=host, port=port, workers=workers, debug=debug_flag, access_log=access_log_flag, auto_reload=False)

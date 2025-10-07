@@ -137,6 +137,11 @@ Response fields: `answer`, `model`, `provider`, `fallback`, `context_tokens_esti
 | OPENAI_API_KEY | Enable LLM calls | (unset) |
 | OPENAI_MODEL | Model selection | gpt-4o-mini |
 | LLM_PROVIDER | Provider tag (future multi-provider) | openai |
+| HOST | Bind address for backend | 0.0.0.0 |
+| PORT | Port backend listens on | 8000 |
+| WORKERS | Sanic worker processes | 1 |
+| DEBUG | Enable Sanic debug mode (1/0) | 0 |
+| ACCESS_LOG | Enable access log (1/0) | 1 |
 
 Optional shell helper (macOS/Linux):
 ```bash
@@ -146,6 +151,27 @@ OPENAI_MODEL=gpt-4o-mini
 EOF
 ```
 (Then `source .env.local` before running backend.)
+
+### Docker / .env usage
+
+Run with a local `.env` file (recommended; keeps key out of shell history):
+```bash
+cp .env.example .env
+edit .env   # or nano/vi to paste your key
+docker build -t ncpipe:latest .
+docker run --rm --env-file .env -p 8000:8000 ncpipe:latest
+```
+
+Verify LLM active (fallback false):
+```bash
+curl -s -X POST http://localhost:8000/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"Ping","nodes":[],"edges":[],"folder_path":"/app/server"}' | jq '.answer, .fallback'
+```
+If you see `fallback: true`, check that `OPENAI_API_KEY` is present inside the container:
+```bash
+docker exec $(docker ps --filter ancestor=ncpipe:latest -q | head -n1) env | grep OPENAI_API_KEY
+```
 
 ---
 ## 🔍 Troubleshooting
