@@ -21,6 +21,7 @@ venv/
 env/
 # Generic env file (secrets) – ensure not committed
 .env
+.env.save
 
 # Node
 node_modules/

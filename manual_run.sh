@@ -111,15 +111,30 @@ if [ $OPEN_BROWSER -eq 1 ]; then
     fi
   fi
   if [ $OPEN_OK -ne 1 ]; then
-    echo "[warn] Auto-open may have failed or is unsupported in this environment."
-    # macOS fallback using AppleScript (if available)
-    if command -v osascript >/dev/null 2>&1; then
-      if osascript -e 'tell application "System Events" to count processes whose name is "Safari"' >/dev/null 2>&1; then
-        osascript -e "tell application \"Safari\" to open location \"$APP_URL\"" 2>/dev/null || true
-        echo "[info] Attempted Safari AppleScript open."
+    echo "[warn] Primary open methods failed (open/xdg-open). Trying fallbacks..."
+    # Python webbrowser fallback
+    if command -v python3 >/dev/null 2>&1; then
+      if python3 - <<PYOPEN 2>/dev/null
+import webbrowser, sys
+url = sys.argv[1]
+ok = webbrowser.open(url, new=2)
+sys.exit(0 if ok else 1)
+PYOPEN
+      "$APP_URL"; then
+        OPEN_OK=1
+        echo "[info] Python webbrowser fallback succeeded: $APP_URL"
       fi
     fi
-    echo "[action] Manually open this URL: $APP_URL"
+    # macOS AppleScript (direct Safari open regardless of running state)
+    if [ $OPEN_OK -ne 1 ] && command -v osascript >/dev/null 2>&1; then
+      if osascript -e "tell application \"Safari\" to open location \"$APP_URL\"" >/dev/null 2>&1; then
+        OPEN_OK=1
+        echo "[info] AppleScript Safari open issued: $APP_URL"
+      fi
+    fi
+    if [ $OPEN_OK -ne 1 ]; then
+      echo "[action] Please manually open: $APP_URL"
+    fi
   fi
 fi
 
