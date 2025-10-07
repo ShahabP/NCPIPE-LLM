@@ -97,12 +97,29 @@ fi
 
 if [ $OPEN_BROWSER -eq 1 ]; then
   step "10. Open browser"
+  APP_URL="http://localhost:${PORT}"
+  OPEN_OK=0
   if command -v open >/dev/null 2>&1; then
-    open "http://localhost:${PORT}" || true
+    if open "$APP_URL" >/dev/null 2>&1; then
+      OPEN_OK=1
+      echo "[info] Requested macOS to open: $APP_URL"
+    fi
   elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "http://localhost:${PORT}" || true
-  else
-    echo "[info] Open manually: http://localhost:${PORT}";
+    if xdg-open "$APP_URL" >/dev/null 2>&1; then
+      OPEN_OK=1
+      echo "[info] Requested system to open: $APP_URL"
+    fi
+  fi
+  if [ $OPEN_OK -ne 1 ]; then
+    echo "[warn] Auto-open may have failed or is unsupported in this environment."
+    # macOS fallback using AppleScript (if available)
+    if command -v osascript >/dev/null 2>&1; then
+      if osascript -e 'tell application "System Events" to count processes whose name is "Safari"' >/dev/null 2>&1; then
+        osascript -e "tell application \"Safari\" to open location \"$APP_URL\"" 2>/dev/null || true
+        echo "[info] Attempted Safari AppleScript open."
+      fi
+    fi
+    echo "[action] Manually open this URL: $APP_URL"
   fi
 fi
 
