@@ -27,6 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy backend
 COPY server/ ./server/
 
+# Copy test functions (pipeline examples) into image for code-context feature
+COPY test_functions/ ./test_functions/
+
 # Copy requirements & install
 COPY server/requirements.txt ./server/requirements.txt
 RUN pip install --upgrade pip && pip install -r server/requirements.txt

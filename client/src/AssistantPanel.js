@@ -6,6 +6,7 @@ export default function AssistantPanel({ nodes, edges, folderPath }) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [includeCode, setIncludeCode] = useState(false);
 
   const sendMessage = async () => {
     if (!input.trim()) return;
@@ -22,7 +23,8 @@ export default function AssistantPanel({ nodes, edges, folderPath }) {
           message: userMsg.content,
           nodes,
           edges,
-          folder_path: folderPath
+          folder_path: folderPath,
+          include_code: includeCode
         })
       });
       const data = await resp.json();
@@ -54,6 +56,17 @@ export default function AssistantPanel({ nodes, edges, folderPath }) {
         ))}
         {loading && <div className="msg msg-assistant">Thinking...</div>}
         {error && <div className="assistant-error">{error}</div>}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0 0.25rem 0.25rem' }}>
+        <input
+          id="includeCodeCtx"
+          type="checkbox"
+          checked={includeCode}
+          onChange={e => setIncludeCode(e.target.checked)}
+        />
+        <label htmlFor="includeCodeCtx" style={{ fontSize: '0.8rem' }}>
+          Include code context (folder must be selected)
+        </label>
       </div>
       <div className="assistant-input">
         <textarea

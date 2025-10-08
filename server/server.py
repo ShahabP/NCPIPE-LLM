@@ -20,6 +20,8 @@ import platform  # For system detection
 import subprocess  # For GPU monitoring commands
 from function_analyzer import FunctionAnalyzer, analyze_folder
 import time
+import hashlib
+from typing import List, Tuple, Dict, Any, Optional
 
 # Optional OpenAI / LiteLLM style import (lazy in code to keep optional dependency)
 
@@ -152,6 +154,7 @@ async def chat(request):
     nodes = payload.get("nodes", [])
     edges = payload.get("edges", [])
     folder_path = payload.get("folder_path")
+    include_code = payload.get("include_code", False)
 
     if not user_message.strip():
         return sanic_json({"error": "Empty message"}, status=400)
@@ -165,6 +168,11 @@ async def chat(request):
         f"{graph_ctx}\n\n" \
         f"{inventory}\n\n" \
         "Respond with: guidance, inferred ordering (if relevant), and next-step recommendations." )
+
+    # Include code context if requested
+    if include_code and folder_path:
+        code_ctx, _ = build_code_context(folder_path)
+        user_prompt += f"\n\n{code_ctx}"
 
     llm_response = await llm_service.complete(system_prompt, user_prompt)
 
@@ -723,6 +731,135 @@ async def delete_file(request):
             return sanic_json({"status": "success", "message": f"File {file_path} not found, nothing to delete"})
     except Exception as e:
         return sanic_json({"status": "error", "message": str(e)}, status=500)
+
+# ---- Code Context Summarization Utilities ---- #
+CODE_CTX_MAX_FILES = int(os.getenv("CODE_CONTEXT_MAX_FILES", "25"))
+CODE_CTX_MAX_FILE_LINES = int(os.getenv("CODE_CONTEXT_MAX_FILE_LINES", "120"))
+CODE_CTX_MAX_TOTAL_CHARS = int(os.getenv("CODE_CONTEXT_MAX_TOTAL_CHARS", "20000"))
+CODE_CTX_DEFAULT_DEPTH = os.getenv("CODE_CONTEXT_DEFAULT_DEPTH", "full")  # 'signatures' or 'full'
+
+_code_context_cache: Dict[str, Dict[str, Any]] = {}
+
+SIGNATURE_ONLY_MARK = "# (signatures only)"
+
+def _hash_folder_state(folder_path: str) -> str:
+    parts: List[str] = []
+    try:
+        for name in sorted(os.listdir(folder_path)):
+            if not name.endswith('.py'): continue
+            full = os.path.join(folder_path, name)
+            try:
+                st = os.stat(full)
+                parts.append(f"{name}:{st.st_mtime_ns}:{st.st_size}")
+            except FileNotFoundError:
+                continue
+    except Exception:
+        return ""
+    digest = hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+    return digest
+
+def _extract_signatures(tree: ast.AST) -> List[str]:
+    lines: List[str] = []
+    for node in tree.body:  # type: ignore
+        if isinstance(node, ast.FunctionDef):
+            args = [a.arg for a in node.args.args]
+            lines.append(f"def {node.name}({', '.join(args)}): ...")
+        elif isinstance(node, ast.AsyncFunctionDef):
+            args = [a.arg for a in node.args.args]
+            lines.append(f"async def {node.name}({', '.join(args)}): ...")
+        elif isinstance(node, ast.ClassDef):
+            lines.append(f"class {node.name}:")
+            # one-level method signatures
+            for b in node.body:  # type: ignore
+                if isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    m_args = [a.arg for a in b.args.args]
+                    prefix = 'async def' if isinstance(b, ast.AsyncFunctionDef) else 'def'
+                    lines.append(f"    {prefix} {b.name}({', '.join(m_args)}): ...")
+    return lines
+
+def build_code_context(folder_path: str, depth: str = "full") -> Tuple[str, Dict[str, Any]]:
+    """Summarize Python files in a folder for LLM context.
+    Returns (context_string, stats_dict).
+    depth: 'signatures' or 'full'.
+    """
+    if not folder_path or not os.path.isdir(folder_path):
+        return "No code context (invalid folder).", {"files": 0, "chars": 0, "truncated": False}
+
+    folder_path = os.path.abspath(folder_path)
+    state_hash = _hash_folder_state(folder_path) + f":{depth}"
+    cached = _code_context_cache.get(folder_path)
+    if cached and cached.get("hash") == state_hash:
+        return cached["context"], cached["stats"]
+
+    files_added = 0
+    total_chars = 0
+    truncated = False
+    blocks: List[str] = []
+
+    py_files = [f for f in sorted(os.listdir(folder_path)) if f.endswith('.py')]
+    for fname in py_files:
+        if files_added >= CODE_CTX_MAX_FILES:
+            truncated = True
+            break
+        full = os.path.join(folder_path, fname)
+        try:
+            with open(full, 'r', encoding='utf-8', errors='replace') as fh:
+                raw = fh.read()
+        except Exception as e:
+            blocks.append(f"[{fname}] <read error: {e}>")
+            continue
+
+        try:
+            tree = ast.parse(raw)
+        except Exception:
+            tree = None
+
+        header_lines: List[str] = []
+        if tree and tree.body:
+            first_node = tree.body[0]
+            if isinstance(first_node, ast.Expr) and isinstance(getattr(first_node, 'value', None), ast.Str):  # type: ignore
+                doc = first_node.value.s  # type: ignore
+                doc = doc.strip().splitlines()[0][:140]
+                header_lines.append(f'"""{doc}"""')
+
+        signatures = _extract_signatures(tree) if tree else []
+
+        if depth == 'signatures' or CODE_CTX_DEFAULT_DEPTH == 'signatures' and depth != 'full':
+            body_part = SIGNATURE_ONLY_MARK
+            content_lines = header_lines + signatures
+        else:
+            # limit body lines
+            raw_lines = raw.splitlines()
+            body_lines = raw_lines[:CODE_CTX_MAX_FILE_LINES]
+            if len(raw_lines) > CODE_CTX_MAX_FILE_LINES:
+                body_lines.append("# ... trimmed ...")
+            content_lines = header_lines + signatures + (["--"] if signatures else []) + body_lines
+
+        block = f"[{fname}]\n" + "\n".join(content_lines)
+        if total_chars + len(block) > CODE_CTX_MAX_TOTAL_CHARS:
+            truncated = True
+            break
+        blocks.append(block)
+        total_chars += len(block)
+        files_added += 1
+
+    if truncated:
+        blocks.append("[... truncated due to limits ...]")
+
+    context = "CODE CONTEXT (trimmed)\n" + "\n\n".join(blocks)
+    stats = {"files": files_added, "chars": total_chars, "truncated": truncated, "hash": state_hash}
+    _code_context_cache[folder_path] = {"hash": state_hash, "context": context, "stats": stats}
+    return context, stats
+
+@app.post("/code-context")
+async def code_context_endpoint(request):
+    payload = request.json or {}
+    folder_path = payload.get("folder_path")
+    depth = (payload.get("depth") or CODE_CTX_DEFAULT_DEPTH).lower()
+    if depth not in ("full", "signatures"):
+        depth = "full"
+    ctx, stats = build_code_context(folder_path, depth)
+    return sanic_json({"context": ctx, "stats": stats})
 
 # Static frontend serving (production build)
 FRONTEND_BUILD_DIR = os.getenv("FRONTEND_BUILD_DIR")
