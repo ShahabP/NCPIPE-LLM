@@ -16,6 +16,7 @@ ncpipe lets you visually compose, execute, and iterate on pipelines made of plai
 * Execution + system resource monitoring (CPU / RAM via backend)
 * AI Assistant panel (context‑aware suggestions, ordering help, docstring drafting)
 * Folder‑scoped static function analysis (AST; zero execution)
+* Optional in‑prompt summarized code context (signatures or trimmed bodies) for richer LLM answers
 
 ---
 ## 📦 Repository Layout
@@ -33,7 +34,7 @@ README.md                # (You are here)
 > Note: Historical naming retained (`orgImpulse/`)—planned future rename to `server/` and `client/` layout.
 
 ---
-## 🚀 Quick Start (Minimal Path)
+## 🚀 Quick Start (Minimal Path – No Docker Required)
 
 Terminal 1 – Backend:
 ```bash
@@ -52,6 +53,21 @@ npm start                         # Opens http://localhost:3000
 ```
 
 Open browser: http://localhost:3000
+
+You now have a fully working setup without Docker. Docker is only needed for a single‑port, self‑contained deployment that serves the built React UI from Sanic.
+
+### One‑Shot Combined (Dev) Command (macOS/Linux)
+Create & activate venv, install backend deps, install/start frontend in background, and launch backend (adjust paths if you move folders):
+
+```bash
+python -m venv venv && \
+source venv/bin/activate && \
+pip install -r server/requirements.txt && \
+(cd server/reactflow-frontend && npm install && npm start &) && \
+OPENAI_API_KEY=${OPENAI_API_KEY:-sk-your-key} python server/server.py
+```
+
+> Tip: If you don't want the assistant (no key), omit the `OPENAI_API_KEY=...` prefix.
 
 ---
 ## 🧭 Workflow Overview
@@ -106,6 +122,7 @@ Located on the right side. Provides:
 * Node list (IDs, function names, parameter keys/values)
 * Edge list (source→target)
 * Optional function inventory summary (from selected folder)
+* (Optional) Summarized code context (signatures or truncated bodies) when Include Code Context is checked
 * Your prompt
 
 No full raw source is sent unless you extend the context builder.
@@ -234,6 +251,61 @@ Currently unlicensed (all rights reserved by repository owner) unless a LICENSE 
 **Can I run the generated script elsewhere?** Yes; it is standalone if imports resolve in that environment.
 
 **Will assistant leak my code?** Only summarized metadata is sent; extend cautiously if you add raw source.
+**How do I enable code context?** Check the "Include code context" box in the assistant panel; it will append a bounded summary of files in the selected folder.
+**Can I run without Docker?** Yes—use the Quick Start (No Docker) section; Docker is for bundled deployment only.
+**How do I change code context size?** Set `CODE_CONTEXT_MAX_FILES`, `CODE_CONTEXT_MAX_FILE_LINES`, or `CODE_CONTEXT_MAX_TOTAL_CHARS` environment variables.
+
+---
+## 🧩 Code Context Summarization
+When you enable "Include code context", the backend builds a lightweight textual summary of the selected folder:
+
+* Gathers top‑level `.py` files (non‑recursive)
+* Extracts function signatures (always)
+* Optionally includes the (trimmed) function body depending on depth
+* Enforces global caps: number of files, lines per file, total characters
+* Caches using an mtime + size hash so repeated requests are fast
+
+### Endpoint
+`POST /code-context`
+```json
+{ "folder_path": "/abs/path/to/folder", "depth": "signatures" }
+```
+`depth` can be `signatures` (default) or `full`.
+
+### Chat Integration
+`POST /chat` accepts `include_code: true`. If set, the summarized context is appended to the user prompt.
+
+### Environment Controls
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| CODE_CONTEXT_MAX_FILES | 25 | Max files scanned |
+| CODE_CONTEXT_MAX_FILE_LINES | 300 | Max lines per file body captured |
+| CODE_CONTEXT_MAX_TOTAL_CHARS | 20000 | Hard cap on total collected characters |
+| CODE_CONTEXT_DEFAULT_DEPTH | signatures | Default depth when none specified |
+
+Set them just like other env vars:
+```bash
+export CODE_CONTEXT_MAX_FILES=40
+export CODE_CONTEXT_MAX_FILE_LINES=400
+export CODE_CONTEXT_MAX_TOTAL_CHARS=25000
+```
+
+### Example Curl
+```bash
+curl -s -X POST http://localhost:8000/code-context \
+  -H 'Content-Type: application/json' \
+  -d '{"folder_path":"/absolute/path/to/test_functions","depth":"signatures"}' | jq '.stats'
+```
+
+---
+## 🐳 Docker vs. Local Dev
+Local dev (two ports) gives hot reload for the React app, while Docker bundles a prebuilt frontend served by Sanic at a single port (8000). Use Docker when you want a portable artifact or to avoid installing Node system‑wide.
+
+**Local (dev)**: `npm start` (port 3000) + `python server/server.py` (port 8000)
+
+**Docker (prod‑like)**: build React → copy build → serve via Sanic static routes.
+
+---
 
 **How do I reset the graph?** Refresh browser (current state not persisted yet).
 
