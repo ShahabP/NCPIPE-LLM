@@ -13,8 +13,6 @@ export default function StyledEdge(props) {
     const nums = [sourceX, sourceY, targetX, targetY];
     const invalid = nums.some(n => typeof n !== 'number' || Number.isNaN(n));
     if (invalid) {
-      // eslint-disable-next-line no-console
-      console.warn('[StyledEdge] invalid coordinates, using fallback line', { sourceX, sourceY, targetX, targetY });
       const sx = typeof sourceX === 'number' ? sourceX : 0;
       const sy = typeof sourceY === 'number' ? sourceY : 0;
       const tx = typeof targetX === 'number' ? targetX : sx + 40;
@@ -22,20 +20,13 @@ export default function StyledEdge(props) {
       return [`M${sx},${sy} L${tx},${ty}`, (sx + tx) / 2, (sy + ty) / 2];
     }
     try {
-      const pathInfo = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-      const path = pathInfo[0];
-      // Basic path validity: must start with 'M' and contain coordinates, no trailing incomplete commands
+      const tuple = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+      const path = tuple[0];
       if (typeof path !== 'string' || !/^M[-0-9.,\sCQSTLA]+$/i.test(path)) {
-        if (!warnedInvalidPath) {
-          warnedInvalidPath = true; // eslint-disable-next-line no-console
-          console.warn('[StyledEdge] Bezier path malformed, using fallback once', { path });
-        }
-        return [`M${sourceX},${sourceY} L${targetX},${targetY}`, pathInfo[1], pathInfo[2]];
+        return [`M${sourceX},${sourceY} L${targetX},${targetY}`, tuple[1], tuple[2]];
       }
-      return [path, pathInfo[1], pathInfo[2]];
+      return [path, tuple[1], tuple[2]];
     } catch (e) {
-      // eslint-disable-next-line no-console
-      console.error('[StyledEdge] getBezierPath failed, fallback line', e);
       return [`M${sourceX},${sourceY} L${targetX},${targetY}`, (sourceX + targetX) / 2, (sourceY + targetY) / 2];
     }
   }, [sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition]);

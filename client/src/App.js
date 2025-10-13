@@ -36,7 +36,7 @@ const getFunctionsAndVariables = (fileContent) => {
 };
 
 // TopToolbar component
-const TopToolbar = ({ isRunning, onRunScript, resourceData, scriptName, setScriptName, savePythonScript }) => {
+const TopToolbar = ({ isRunning, onRunScript, resourceData, scriptName, setScriptName, savePythonScript, isAutoSaving, lastAutoSaveAt }) => {
   return (
     <div className="top-toolbar">
       <div className="toolbar-left">
@@ -52,6 +52,9 @@ const TopToolbar = ({ isRunning, onRunScript, resourceData, scriptName, setScrip
             <FaSave className="icon" />
             Save Script
           </button>
+          <span style={{ marginLeft: 8, fontSize: 12, color: '#555' }}>
+            {isAutoSaving ? 'Auto-saving…' : (lastAutoSaveAt ? `Saved ${new Date(lastAutoSaveAt).toLocaleTimeString()}` : 'Not saved yet')}
+          </span>
           {/* JSON export removed for simplified toolbar */}
         </div>
       </div>
@@ -213,6 +216,11 @@ const App = () => {
   const [filterType, setFilterType] = useState(null);
   const addConnection = useGraphStore((s) => s.addConnection);
   const [connectSource, setConnectSource] = useState(null); // { nodeId, handleId }
+  // Autosave state
+  const [fileHandle, setFileHandle] = useState(null); // File System Access API handle
+  const [isAutoSaving, setIsAutoSaving] = useState(false);
+  const [lastAutoSaveAt, setLastAutoSaveAt] = useState(null);
+  const autoSaveTimeoutRef = useRef(null);
   
   const flowRef = useRef(null);
   const wsRef = useRef(null);
@@ -454,11 +462,148 @@ const App = () => {
     return scriptParts.join('\n');
   }, [safeNodes, safeEdges]);
 
-  const savePythonScript = useCallback(() => {
+  const savePythonScript = useCallback(async () => {
     const script = generatePythonScript();
+    
+    // First try: use server-side save if we have a folder selected (saves to that folder)
+    if (folderPath) {
+      try {
+        const fileName = scriptName.endsWith('.py') ? scriptName : `${scriptName}.py`;
+        const filePath = `${folderPath}/${fileName}`;
+        
+        const response = await axios.post('http://localhost:8000/save-script', {
+          file_path: filePath,
+          content: script
+        });
+        
+        if (response.data?.status === 'success') {
+          setLastAutoSaveAt(Date.now());
+          // eslint-disable-next-line no-console
+          console.log(`[Save Script] Saved to ${filePath}`);
+          return;
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn('[Save Script] Server save failed, trying File System Access API', err);
+      }
+    }
+    
+    // Second try: Modern browsers (Chromium) – use File System Access API for persistent saves without repeated downloads
+    if (typeof window !== 'undefined' && 'showSaveFilePicker' in window) {
+      try {
+        let handle = fileHandle;
+        if (!handle) {
+          // Ask user once for a destination; we reuse the handle for autosave
+          handle = await window.showSaveFilePicker({
+            suggestedName: scriptName || 'my_script.py',
+            types: [
+              { description: 'Python Script', accept: { 'text/x-python': ['.py'] } },
+              { description: 'Text', accept: { 'text/plain': ['.txt'] } },
+            ],
+          });
+          setFileHandle(handle);
+        }
+        const writable = await handle.createWritable();
+        await writable.write(script);
+        await writable.close();
+        setLastAutoSaveAt(Date.now());
+        return;
+      } catch (err) {
+        // If user cancels or API not available, fall back to download
+        // eslint-disable-next-line no-console
+        console.warn('[Save Script] File System Access API failed or canceled; falling back to download', err);
+      }
+    }
+    // Fallback: trigger a file download
     const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
-    saveAs(blob, scriptName);
-  }, [generatePythonScript, scriptName]);
+    saveAs(blob, scriptName || 'my_script.py');
+    setLastAutoSaveAt(Date.now());
+  }, [generatePythonScript, scriptName, fileHandle, folderPath]);
+
+  // Autosave: persist to server (if folder selected) or file handle (if granted) every few seconds on changes; always mirror latest to localStorage
+  useEffect(() => {
+    const content = generatePythonScript();
+    try {
+      localStorage.setItem('ncpipe_autosave_script', JSON.stringify({ name: scriptName || 'my_script.py', content }));
+    } catch {}
+
+    if (!folderPath && !fileHandle) return; // Only autosave to disk if user chose a location
+    if (autoSaveTimeoutRef.current) {
+      clearTimeout(autoSaveTimeoutRef.current);
+    }
+    autoSaveTimeoutRef.current = setTimeout(async () => {
+      setIsAutoSaving(true);
+      try {
+        // Try server-side save first if we have a folder
+        if (folderPath) {
+          try {
+            const fileName = scriptName.endsWith('.py') ? scriptName : `${scriptName}.py`;
+            const filePath = `${folderPath}/${fileName}`;
+            
+            await axios.post('http://localhost:8000/save-script', {
+              file_path: filePath,
+              content: content
+            });
+            setLastAutoSaveAt(Date.now());
+            return;
+          } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn('[Autosave] Server save failed, trying file handle', err);
+          }
+        }
+        
+        // Fallback to file handle if server save failed or no folder selected
+        if (fileHandle) {
+          const writable = await fileHandle.createWritable();
+          await writable.write(content);
+          await writable.close();
+          setLastAutoSaveAt(Date.now());
+        }
+      } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('[Autosave] Failed to write file', e);
+      } finally {
+        setIsAutoSaving(false);
+      }
+    }, 3000); // 3s debounce
+
+    return () => {
+      if (autoSaveTimeoutRef.current) {
+        clearTimeout(autoSaveTimeoutRef.current);
+      }
+    };
+  }, [nodes, edges, scriptName, fileHandle, folderPath, generatePythonScript]);
+
+  // Best-effort save before closing/reloading the page
+  useEffect(() => {
+    const handleBeforeUnload = async () => {
+      const content = generatePythonScript();
+      try {
+        localStorage.setItem('ncpipe_autosave_script', JSON.stringify({ name: scriptName || 'my_script.py', content }));
+      } catch {}
+      
+      // Try server save first if folder available
+      if (folderPath) {
+        try {
+          const fileName = scriptName.endsWith('.py') ? scriptName : `${scriptName}.py`;
+          const filePath = `${folderPath}/${fileName}`;
+          
+          await axios.post('http://localhost:8000/save-script', {
+            file_path: filePath,
+            content: content
+          });
+        } catch {}
+      } else if (fileHandle) {
+        try {
+          const writable = await fileHandle.createWritable();
+          await writable.write(content);
+          await writable.close();
+        } catch {}
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [fileHandle, folderPath, scriptName, generatePythonScript]);
 
   const saveGraphJson = useCallback(() => {
     const ns = Array.isArray(nodes) ? nodes : [];
@@ -635,6 +780,8 @@ const App = () => {
         scriptName={scriptName}
         setScriptName={setScriptName}
         savePythonScript={savePythonScript}
+        isAutoSaving={isAutoSaving}
+        lastAutoSaveAt={lastAutoSaveAt}
       />
       <div style={{ display: 'flex', flex: 1, marginTop: '60px' }}>
         <FloatingDashboard 
@@ -662,6 +809,7 @@ const App = () => {
               }
             }))}
             edges={safeEdges}
+              defaultEdgeOptions={{ type: 'styled' }}
             onNodesChange={onNodesChangeFiltered}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
