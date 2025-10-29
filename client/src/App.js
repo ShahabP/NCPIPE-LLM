@@ -36,7 +36,7 @@ const getFunctionsAndVariables = (fileContent) => {
 };
 
 // TopToolbar component
-const TopToolbar = ({ isRunning, onRunScript, resourceData, scriptName, setScriptName, savePythonScript, isAutoSaving, lastAutoSaveAt }) => {
+const TopToolbar = ({ isRunning, onRunScript, resourceData, scriptName, setScriptName, savePythonScript, isAutoSaving, lastAutoSaveAt, onImportJSON, fileInputRef }) => {
   return (
     <div className="top-toolbar">
       <div className="toolbar-left">
@@ -51,6 +51,16 @@ const TopToolbar = ({ isRunning, onRunScript, resourceData, scriptName, setScrip
           <button onClick={savePythonScript} className="save-button">
             <FaSave className="icon" />
             Save Script
+          </button>
+          <input
+            type="file"
+            accept=".json"
+            onChange={onImportJSON}
+            style={{ display: 'none' }}
+            ref={fileInputRef}
+          />
+          <button onClick={() => fileInputRef.current?.click()} className="import-button">
+            📁 Import JSON
           </button>
           <span style={{ marginLeft: 8, fontSize: 12, color: '#555' }}>
             {isAutoSaving ? 'Auto-saving…' : (lastAutoSaveAt ? `Saved ${new Date(lastAutoSaveAt).toLocaleTimeString()}` : 'Not saved yet')}
@@ -225,6 +235,7 @@ const App = () => {
   const flowRef = useRef(null);
   const wsRef = useRef(null);
   const folderInputRef = useRef(null);
+  const fileInputRef = useRef(null);
   // Persistence is handled by the Zustand store (persist middleware)
 
   // Defensive: ensure arrays to avoid runtime map() errors
@@ -462,63 +473,113 @@ const App = () => {
     return scriptParts.join('\n');
   }, [safeNodes, safeEdges]);
 
+  const onImportJSON = useCallback(async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    try {
+      const fileContent = await file.text();
+      const jsonData = JSON.parse(fileContent);
+      
+      // Call backend to convert JSON to React Flow format
+      const response = await axios.post('http://localhost:8000/import-graph-json', {
+        graph_json: fileContent  // Send the raw JSON string
+      });
+      
+      if (response.data.status === 'success') {
+        const { nodes: importedNodes, edges: importedEdges, metadata } = response.data;
+        
+        // Update the graph state with imported data
+        setNodes(importedNodes || []);
+        setEdges(importedEdges || []);
+        
+        // Update script name if available in metadata
+        if (metadata && metadata.script_name) {
+          setScriptName(metadata.script_name);
+        }
+        
+        console.log('[Import] Successfully loaded graph from JSON file');
+        alert('Successfully imported graph from JSON file!');
+      } else {
+        console.error('[Import] Failed to import graph:', response.data.message);
+        alert('Failed to import JSON file: ' + (response.data.message || 'Unknown error'));
+      }
+    } catch (error) {
+      console.error('[Import] Error reading/parsing JSON file:', error);
+      alert('Error importing JSON file: ' + error.message);
+    }
+    
+    // Reset file input
+    event.target.value = '';
+  }, [setNodes, setEdges, setScriptName]);
+
   const savePythonScript = useCallback(async () => {
     const script = generatePythonScript();
+    const baseName = scriptName.replace(/\.py$/, '') || 'my_script';
+    const pythonFileName = `${baseName}.py`;
+    const jsonFileName = `${baseName}.json`;
     
-    // First try: use server-side save if we have a folder selected (saves to that folder)
-    if (folderPath) {
-      try {
-        const fileName = scriptName.endsWith('.py') ? scriptName : `${scriptName}.py`;
-        const filePath = `${folderPath}/${fileName}`;
-        
-        const response = await axios.post('http://localhost:8000/save-script', {
-          file_path: filePath,
-          content: script
+    try {
+      // Step 1: Save Python script to desktop (server will determine desktop path)
+      const pythonResponse = await axios.post('http://localhost:8000/save-script', {
+        file_path: `~/Desktop/${pythonFileName}`,
+        content: script
+      });
+      
+      // Step 2: Generate and save JSON graph to desktop
+      const jsonResponse = await axios.post('http://localhost:8000/export-graph-json', {
+        nodes: Array.isArray(nodes) ? nodes : [],
+        edges: Array.isArray(edges) ? edges : [],
+        folder_path: folderPath || '~/Desktop',
+        script_name: pythonFileName
+      });
+      
+      if (jsonResponse.data?.status === 'success') {
+        const jsonData = jsonResponse.data.graph_json;
+        await axios.post('http://localhost:8000/save-graph-json', {
+          graph_json: jsonData,
+          file_path: `~/Desktop/${jsonFileName}`
         });
-        
-        if (response.data?.status === 'success') {
-          setLastAutoSaveAt(Date.now());
-          // eslint-disable-next-line no-console
-          console.log(`[Save Script] Saved to ${filePath}`);
-          return;
-        }
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn('[Save Script] Server save failed, trying File System Access API', err);
       }
+      
+      if (pythonResponse.data?.status === 'success') {
+        setLastAutoSaveAt(Date.now());
+        // eslint-disable-next-line no-console
+        console.log(`[Save Script] Saved both files to desktop: ${pythonFileName} & ${jsonFileName}`);
+        return;
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn('[Save Script] Desktop save failed, falling back to downloads', err);
     }
     
-    // Second try: Modern browsers (Chromium) – use File System Access API for persistent saves without repeated downloads
-    if (typeof window !== 'undefined' && 'showSaveFilePicker' in window) {
-      try {
-        let handle = fileHandle;
-        if (!handle) {
-          // Ask user once for a destination; we reuse the handle for autosave
-          handle = await window.showSaveFilePicker({
-            suggestedName: scriptName || 'my_script.py',
-            types: [
-              { description: 'Python Script', accept: { 'text/x-python': ['.py'] } },
-              { description: 'Text', accept: { 'text/plain': ['.txt'] } },
-            ],
-          });
-          setFileHandle(handle);
-        }
-        const writable = await handle.createWritable();
-        await writable.write(script);
-        await writable.close();
-        setLastAutoSaveAt(Date.now());
-        return;
-      } catch (err) {
-        // If user cancels or API not available, fall back to download
-        // eslint-disable-next-line no-console
-        console.warn('[Save Script] File System Access API failed or canceled; falling back to download', err);
+    // Fallback: Save both files as downloads if desktop save fails
+    try {
+      // Download Python script
+      const pythonBlob = new Blob([script], { type: 'text/plain;charset=utf-8' });
+      saveAs(pythonBlob, pythonFileName);
+      
+      // Generate and download JSON
+      const jsonResponse = await axios.post('http://localhost:8000/export-graph-json', {
+        nodes: Array.isArray(nodes) ? nodes : [],
+        edges: Array.isArray(edges) ? edges : [],
+        folder_path: folderPath || '',
+        script_name: pythonFileName
+      });
+      
+      if (jsonResponse.data?.status === 'success') {
+        const jsonBlob = new Blob([jsonResponse.data.graph_json], { type: 'application/json;charset=utf-8' });
+        saveAs(jsonBlob, jsonFileName);
       }
+      
+      setLastAutoSaveAt(Date.now());
+      // eslint-disable-next-line no-console
+      console.log(`[Save Script] Downloaded both files: ${pythonFileName} & ${jsonFileName}`);
+    } catch (downloadErr) {
+      // eslint-disable-next-line no-console
+      console.error('[Save Script] All save methods failed', downloadErr);
     }
-    // Fallback: trigger a file download
-    const blob = new Blob([script], { type: 'text/plain;charset=utf-8' });
-    saveAs(blob, scriptName || 'my_script.py');
-    setLastAutoSaveAt(Date.now());
-  }, [generatePythonScript, scriptName, fileHandle, folderPath]);
+  }, [generatePythonScript, scriptName, nodes, edges, folderPath]);
 
   // Autosave: persist to server (if folder selected) or file handle (if granted) every few seconds on changes; always mirror latest to localStorage
   useEffect(() => {
@@ -782,6 +843,8 @@ const App = () => {
         savePythonScript={savePythonScript}
         isAutoSaving={isAutoSaving}
         lastAutoSaveAt={lastAutoSaveAt}
+        onImportJSON={onImportJSON}
+        fileInputRef={fileInputRef}
       />
       <div style={{ display: 'flex', flex: 1, marginTop: '60px' }}>
         <FloatingDashboard 

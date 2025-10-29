@@ -8,6 +8,23 @@ try:
 except Exception:
     TK_AVAILABLE = False
 
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    # Try to load from project root first
+    import os
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env_path = os.path.join(project_root, '.env')
+    print(f"[startup] Looking for .env at: {env_path}", flush=True)
+    if os.path.exists(env_path):
+        load_dotenv(env_path, override=True)
+        print(f"[startup] Loaded .env from: {env_path} (override=True)", flush=True)
+    else:
+        load_dotenv(override=True)  # fallback to default behavior
+        print("[startup] Loaded .env from default location (override=True)", flush=True)
+except ImportError:
+    print("[startup] dotenv not available, skipping .env loading", flush=True)
+
 from sanic import Sanic
 from sanic.response import json as sanic_json, HTTPResponse, file as sanic_file  # Added file response
 from sanic_cors import CORS
@@ -22,6 +39,15 @@ from function_analyzer import FunctionAnalyzer, analyze_folder
 import time
 import hashlib
 from typing import List, Tuple, Dict, Any, Optional
+
+# Constants and configurations section starts here
+
+from graph_schema import (
+    NCPipeGraph, GraphNode, GraphEdge, GraphMetadata, NodePosition, 
+    NodeParameter, FunctionMetadata, ExecutionOrder, serialize_graph, 
+    deserialize_graph, to_json_dict, from_json_dict
+)
+from datetime import datetime
 
 # Optional OpenAI / LiteLLM style import (lazy in code to keep optional dependency)
 
@@ -42,8 +68,9 @@ class LLMService:
     """
     def __init__(self):
         raw_key = os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY")
+        print(f"[LLMService] Debug: raw_key from env = {raw_key[:20] + '...' if raw_key and len(raw_key) > 20 else raw_key}", flush=True)
         # Treat obvious placeholder/example keys as absent so we return a clean fallback
-        if raw_key and any(p in raw_key for p in ["your-key-here", "YOUR_KEY", "REPLACE", "sk-your-"]):
+        if raw_key and any(p in raw_key for p in ["your-key-here", "YOUR_KEY", "REPLACE", "sk-your-", "NEW_K"]):
             print("[LLMService] Placeholder API key detected; treating as unset.", flush=True)
             raw_key = None
         self.api_key = raw_key
@@ -707,11 +734,14 @@ async def save_script(request):
         return sanic_json({"status": "error", "message": "Missing file_path or content"}, status=400)
         
     try:
+        # Expand user home directory notation (~)
+        expanded_path = os.path.expanduser(file_path)
+        
         # Ensure directory exists
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, "w") as f:
+        os.makedirs(os.path.dirname(expanded_path), exist_ok=True)
+        with open(expanded_path, "w") as f:
             f.write(content)
-        return sanic_json({"status": "success", "message": f"Script saved to {file_path}"})
+        return sanic_json({"status": "success", "message": f"Script saved to {expanded_path}"})
     except Exception as e:
         return sanic_json({"status": "error", "message": str(e)}, status=500)
 
@@ -861,8 +891,265 @@ async def code_context_endpoint(request):
     ctx, stats = build_code_context(folder_path, depth)
     return sanic_json({"context": ctx, "stats": stats})
 
+# --------------- JSON GRAPH CONVERSION FUNCTIONS --------------- #
+
+def convert_reactflow_to_graph(nodes, edges, folder_path="", script_name="") -> NCPipeGraph:
+    """Convert React Flow nodes/edges to NCPipeGraph format."""
+    # Convert nodes
+    graph_nodes = []
+    for node in nodes:
+        data = node.get('data', {})
+        position = node.get('position', {})
+        
+        # Extract parameter definitions from variables
+        param_defs = []
+        variables = data.get('variables', [])
+        for var in variables:
+            if isinstance(var, str):
+                parts = var.replace('"', '').split(':')
+                name = parts[0].strip() if parts else var
+                default = parts[1].strip() if len(parts) > 1 else ""
+                param_defs.append(NodeParameter(
+                    name=name,
+                    type="string",  # Default type
+                    default=default if default else None,
+                    required=not bool(default)
+                ))
+        
+        # Get current parameter values
+        current_params = data.get('inputs', {})
+        
+        # Extract metadata
+        metadata = FunctionMetadata(
+            filename=data.get('metadata', {}).get('filename', ''),
+            block_type=data.get('metadata', {}).get('block_type', 'unknown'),
+            input_count=data.get('metadata', {}).get('input_count', 0),
+            output_count=data.get('metadata', {}).get('output_count', 0),
+            pipeline_position=data.get('metadata', {}).get('pipeline_position', 0)
+        )
+        
+        graph_node = GraphNode(
+            id=node['id'],
+            function_name=data.get('label', ''),
+            display_name=data.get('displayName', data.get('label', '')),
+            position=NodePosition(position.get('x', 0), position.get('y', 0)),
+            parameters=current_params,
+            parameter_definitions=param_defs,
+            metadata=metadata,
+            width=data.get('width', 250),
+            height=data.get('height', 150)
+        )
+        graph_nodes.append(graph_node)
+    
+    # Convert edges
+    graph_edges = []
+    for edge in edges:
+        graph_edge = GraphEdge(
+            id=edge.get('id', ''),
+            source_node_id=edge.get('source', ''),
+            target_node_id=edge.get('target', ''),
+            source_handle=edge.get('sourceHandle', 'output'),
+            target_handle=edge.get('targetHandle', 'input'),
+            label=edge.get('data', {}).get('label', ''),
+            animated=edge.get('data', {}).get('animated', False)
+        )
+        graph_edges.append(graph_edge)
+    
+    # Calculate execution order (topological sort)
+    execution_order = []
+    node_map = {n.id: n for n in graph_nodes}
+    indegree = {n.id: 0 for n in graph_nodes}
+    
+    # Calculate indegrees
+    for edge in graph_edges:
+        if edge.target_node_id in indegree:
+            indegree[edge.target_node_id] += 1
+    
+    # Topological sort
+    queue = [node_id for node_id, degree in indegree.items() if degree == 0]
+    step = 1
+    
+    while queue:
+        current_id = queue.pop(0)
+        dependencies = [e.source_node_id for e in graph_edges if e.target_node_id == current_id]
+        execution_order.append(ExecutionOrder(current_id, step, dependencies))
+        
+        # Reduce indegree for neighbors
+        for edge in graph_edges:
+            if edge.source_node_id == current_id:
+                indegree[edge.target_node_id] -= 1
+                if indegree[edge.target_node_id] == 0:
+                    queue.append(edge.target_node_id)
+        step += 1
+    
+    # Create metadata
+    metadata = GraphMetadata(
+        name=script_name.replace('.py', '') if script_name else "untitled_graph",
+        description=f"Pipeline graph with {len(graph_nodes)} nodes and {len(graph_edges)} connections",
+        created_at=datetime.now().isoformat(),
+        modified_at=datetime.now().isoformat(),
+        folder_path=folder_path,
+        script_name=script_name
+    )
+    
+    return NCPipeGraph(
+        metadata=metadata,
+        nodes=graph_nodes,
+        edges=graph_edges,
+        execution_order=execution_order
+    )
+
+def convert_graph_to_reactflow(graph: NCPipeGraph) -> Tuple[List[Dict], List[Dict]]:
+    """Convert NCPipeGraph back to React Flow format."""
+    # Convert nodes
+    reactflow_nodes = []
+    for node in graph.nodes:
+        # Convert parameter definitions back to variables format
+        variables = []
+        for param in node.parameter_definitions:
+            var_str = f'"{param.name}"'
+            if param.default is not None:
+                var_str += f': {param.default}'
+            variables.append(var_str)
+        
+        reactflow_node = {
+            'id': node.id,
+            'type': 'custom',
+            'position': {'x': node.position.x, 'y': node.position.y},
+            'data': {
+                'label': node.function_name,
+                'displayName': node.display_name,
+                'inputs': node.parameters,
+                'variables': variables,
+                'metadata': to_json_dict(node.metadata),
+                'width': node.width,
+                'height': node.height
+            }
+        }
+        reactflow_nodes.append(reactflow_node)
+    
+    # Convert edges
+    reactflow_edges = []
+    for edge in graph.edges:
+        reactflow_edge = {
+            'id': edge.id,
+            'source': edge.source_node_id,
+            'target': edge.target_node_id,
+            'sourceHandle': edge.source_handle,
+            'targetHandle': edge.target_handle,
+            'type': 'styled',
+            'data': {
+                'label': edge.label,
+                'animated': edge.animated
+            }
+        }
+        reactflow_edges.append(reactflow_edge)
+    
+    return reactflow_nodes, reactflow_edges
+
+# --------------- JSON GRAPH API ENDPOINTS --------------- #
+
+@app.route("/export-graph-json", methods=["POST"])
+async def export_graph_json(request):
+    """Convert current React Flow graph to standardized JSON format."""
+    try:
+        payload = request.json or {}
+        nodes = payload.get("nodes", [])
+        edges = payload.get("edges", [])
+        folder_path = payload.get("folder_path", "")
+        script_name = payload.get("script_name", "graph.json")
+        
+        # Convert to NCPipeGraph
+        graph = convert_reactflow_to_graph(nodes, edges, folder_path, script_name)
+        
+        # Serialize to JSON
+        json_str = serialize_graph(graph)
+        
+        return sanic_json({
+            "status": "success",
+            "graph_json": json_str,
+            "metadata": to_json_dict(graph.metadata)
+        })
+        
+    except Exception as e:
+        return sanic_json({
+            "status": "error", 
+            "message": f"Failed to export graph: {str(e)}"
+        }, status=500)
+
+@app.route("/import-graph-json", methods=["POST"])
+async def import_graph_json(request):
+    """Convert JSON graph back to React Flow format."""
+    try:
+        payload = request.json or {}
+        graph_json = payload.get("graph_json", "")
+        
+        if not graph_json:
+            return sanic_json({
+                "status": "error",
+                "message": "No graph_json provided"
+            }, status=400)
+        
+        # Deserialize from JSON
+        graph = deserialize_graph(graph_json)
+        
+        # Convert to React Flow format
+        nodes, edges = convert_graph_to_reactflow(graph)
+        
+        return sanic_json({
+            "status": "success",
+            "nodes": nodes,
+            "edges": edges,
+            "metadata": to_json_dict(graph.metadata)
+        })
+        
+    except Exception as e:
+        return sanic_json({
+            "status": "error",
+            "message": f"Failed to import graph: {str(e)}"
+        }, status=500)
+
+@app.route("/save-graph-json", methods=["POST"])
+async def save_graph_json(request):
+    """Save graph JSON to file system."""
+    try:
+        payload = request.json or {}
+        graph_json = payload.get("graph_json", "")
+        file_path = payload.get("file_path", "")
+        
+        if not file_path or not graph_json:
+            return sanic_json({
+                "status": "error",
+                "message": "Missing file_path or graph_json"
+            }, status=400)
+        
+        # Expand user home directory notation (~)
+        expanded_path = os.path.expanduser(file_path)
+        
+        # Ensure directory exists
+        os.makedirs(os.path.dirname(expanded_path), exist_ok=True)
+        
+        # Write JSON file
+        with open(expanded_path, "w") as f:
+            f.write(graph_json)
+        
+        return sanic_json({
+            "status": "success",
+            "message": f"Graph JSON saved to {expanded_path}"
+        })
+        
+    except Exception as e:
+        return sanic_json({
+            "status": "error",
+            "message": f"Failed to save graph JSON: {str(e)}"
+        }, status=500)
+
 # Static frontend serving (production build)
 FRONTEND_BUILD_DIR = os.getenv("FRONTEND_BUILD_DIR")
+if FRONTEND_BUILD_DIR:
+    # Convert to absolute path to avoid path mixing issues
+    FRONTEND_BUILD_DIR = os.path.abspath(FRONTEND_BUILD_DIR)
+
 if FRONTEND_BUILD_DIR and os.path.isdir(FRONTEND_BUILD_DIR):
     def _safe_join(base, *paths):
         candidate = os.path.abspath(os.path.join(base, *paths))
