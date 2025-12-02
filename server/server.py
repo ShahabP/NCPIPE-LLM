@@ -211,6 +211,163 @@ async def chat(request):
         "context_tokens_estimate": len(user_prompt.split())
     })
 
+@app.post("/modify-graph")
+async def modify_graph(request):
+    """Allow LLM to modify the graph JSON based on user instructions."""
+    payload = request.json or {}
+    user_instruction = payload.get("instruction", "")
+    current_graph_json = payload.get("graph_json", "")
+    nodes = payload.get("nodes", [])
+    edges = payload.get("edges", [])
+    folder_path = payload.get("folder_path", "")
+    
+    if not user_instruction.strip():
+        return sanic_json({"error": "Empty instruction"}, status=400)
+    
+    # If no graph JSON provided, convert current nodes/edges to JSON
+    if not current_graph_json and (nodes or edges):
+        try:
+            graph = convert_reactflow_to_graph(nodes, edges, folder_path)
+            current_graph_json = serialize_graph(graph)
+        except Exception as e:
+            return sanic_json({
+                "error": f"Failed to serialize current graph: {str(e)}"
+            }, status=400)
+    
+    # Build context about available functions
+    function_inventory = build_function_inventory(folder_path) if folder_path else "No functions available."
+    
+    # Create system prompt for graph modification
+    system_prompt = """You are an AI assistant that modifies pipeline graphs based on user instructions.
+
+REQUIRED JSON SCHEMA (NCPipeGraph):
+{
+  "metadata": {
+    "name": "pipeline_name",
+    "description": "Pipeline description",
+    "created_at": "2025-11-26T...",
+    "modified_at": "2025-11-26T...",
+    "version": "1.0",
+    "folder_path": "/path/to/folder",
+    "script_name": "script.py"
+  },
+  "nodes": [
+    {
+      "id": "node-1",
+      "function_name": "load_data",
+      "display_name": "load_data",
+      "position": {"x": 100, "y": 100},
+      "parameters": {"path": "/data/input.csv"},
+      "parameter_definitions": [
+        {"name": "path", "type": "string", "default": null, "required": true, "description": ""}
+      ],
+      "metadata": {
+        "filename": "io_loaders.py",
+        "line_number": 0,
+        "docstring": "",
+        "input_count": 0,
+        "output_count": 1,
+        "block_type": "input",
+        "pipeline_position": 1
+      },
+      "width": 250,
+      "height": 150
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-1",
+      "source_node_id": "node-1",
+      "target_node_id": "node-2",
+      "source_handle": "output",
+      "target_handle": "input",
+      "label": "",
+      "animated": false
+    }
+  ],
+  "execution_order": [
+    {"node_id": "node-1", "step": 1, "dependencies": []},
+    {"node_id": "node-2", "step": 2, "dependencies": ["node-1"]}
+  ]
+}
+
+INSTRUCTIONS:
+- Modify the current graph according to user's request
+- Return ONLY valid JSON matching the schema above
+- Preserve existing nodes/edges unless specifically asked to change/remove them
+- When adding nodes: use sequential IDs like "node-1", "node-2", assign reasonable x/y positions
+- When adding edges: use sequential IDs like "edge-1", ensure source_node_id and target_node_id exist
+- Update execution_order based on dependencies
+- NO markdown, NO explanations, ONLY JSON starting with { and ending with }"""
+
+    user_prompt = f"""Current Graph JSON:
+{current_graph_json}
+
+Available Functions:
+{function_inventory}
+
+User Instruction:
+{user_instruction}
+
+Please modify the graph according to the instruction and return the complete modified JSON."""
+
+    # Call LLM with extended token limit for JSON output
+    try:
+        start = time.time()
+        from openai import OpenAI
+        client = OpenAI(api_key=llm_service.api_key)
+        
+        response = client.chat.completions.create(
+            model=llm_service.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.1,  # Lower temperature for more deterministic output
+            max_tokens=4000,  # Higher limit for JSON output
+        )
+        
+        modified_json = response.choices[0].message.content.strip()
+        
+        # Clean up potential markdown code blocks
+        if modified_json.startswith("```json"):
+            modified_json = modified_json[7:]
+        if modified_json.startswith("```"):
+            modified_json = modified_json[3:]
+        if modified_json.endswith("```"):
+            modified_json = modified_json[:-3]
+        modified_json = modified_json.strip()
+        
+        # Validate the JSON
+        try:
+            graph = deserialize_graph(modified_json)
+            # Convert back to React Flow format
+            modified_nodes, modified_edges = convert_graph_to_reactflow(graph)
+            
+            return sanic_json({
+                "status": "success",
+                "graph_json": modified_json,
+                "nodes": modified_nodes,
+                "edges": modified_edges,
+                "metadata": to_json_dict(graph.metadata),
+                "latency_s": round(time.time() - start, 2)
+            })
+        except Exception as validation_error:
+            return sanic_json({
+                "status": "error",
+                "message": f"LLM returned invalid JSON: {str(validation_error)}",
+                "raw_response": modified_json[:500]  # First 500 chars for debugging
+            }, status=500)
+            
+    except Exception as e:
+        err_txt = str(e)
+        if llm_service.api_key and llm_service.api_key in err_txt:
+            err_txt = err_txt.replace(llm_service.api_key, "***REDACTED_KEY***")
+        return sanic_json({
+            "status": "error",
+            "message": f"LLM API error: {err_txt}"
+        }, status=500)
+
 def get_functions_and_variables(file_path):
     with open(file_path, "r") as file:
         file_content = file.read()

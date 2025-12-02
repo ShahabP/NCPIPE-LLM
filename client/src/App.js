@@ -896,7 +896,15 @@ const App = () => {
               <pre>{JSON.stringify(results, null, 2)}</pre>
             </div>
           )}
-          <AssistantPanel nodes={safeNodes} edges={safeEdges} folderPath={folderPath} />
+          <AssistantPanel 
+            nodes={safeNodes} 
+            edges={safeEdges} 
+            folderPath={folderPath}
+            onGraphModified={(newNodes, newEdges) => {
+              setNodes(newNodes);
+              setEdges(newEdges);
+            }}
+          />
         </div>
       </div>
     </div>

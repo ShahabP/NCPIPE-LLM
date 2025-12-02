@@ -15,8 +15,10 @@ ncpipe lets you visually compose, execute, and iterate on pipelines made of plai
 * Auto‑generated Python script with embedded graph metadata
 * Execution + system resource monitoring (CPU / RAM via backend)
 * AI Assistant panel (context‑aware suggestions, ordering help, docstring drafting)
+* **🆕 LLM Graph Modification** – Describe changes in natural language, AI modifies your pipeline automatically
 * Folder‑scoped static function analysis (AST; zero execution)
 * Optional in‑prompt summarized code context (signatures or trimmed bodies) for richer LLM answers
+* Import/Export pipeline graphs as JSON
 
 ---
 ## 📦 Repository Layout
@@ -112,11 +114,31 @@ Edge cases handled:
 
 ---
 ## 🤖 Assistant (LLM Panel)
-Located on the right side. Provides:
+Located on the right side. Provides two modes:
+
+### 💬 Chat Mode (Default)
 * Ordering suggestions
-* Gap analysis (“what’s missing between preprocess and model?”)
+* Gap analysis ("what's missing between preprocess and model?")
 * Docstring / summary drafting
 * Refactoring hints for long linear chains
+
+### 🔧 Modify Mode (NEW!)
+**AI-powered graph modification** – Describe changes in natural language and the LLM will modify your pipeline automatically.
+
+**Examples:**
+* "Add a preprocessing node between load_data and process_data"
+* "Remove the last two nodes"
+* "Set the batch_size parameter to 64 in all nodes"
+* "Create a linear pipeline with load, transform, and save nodes"
+* "Rearrange nodes in a vertical layout"
+
+**How to use:**
+1. Click the mode toggle button in the assistant header (💬 → 🔧)
+2. Type your modification request in natural language
+3. Wait for the LLM to generate the modified graph
+4. Click **"Apply Changes"** to update your canvas
+
+See [LLM_GRAPH_MODIFICATION_GUIDE.md](./LLM_GRAPH_MODIFICATION_GUIDE.md) for detailed documentation.
 
 ### Data sent to model
 * Node list (IDs, function names, parameter keys/values)
@@ -146,6 +168,18 @@ POST /chat
 }
 ```
 Response fields: `answer`, `model`, `provider`, `fallback`, `context_tokens_estimate`.
+
+### Modify Endpoint
+POST /modify-graph
+```json
+{
+  "instruction": "Add a preprocessing node between node-1 and node-2",
+  "nodes": [...],  // Current graph nodes
+  "edges": [...],  // Current graph edges
+  "folder_path": "/abs/path"
+}
+```
+Response fields: `status`, `graph_json`, `nodes`, `edges`, `metadata`, `latency_s`.
 
 ---
 ## ⚙️ Environment Variables
